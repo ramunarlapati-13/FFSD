@@ -1,8 +1,9 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { StyleSheet, View, TouchableOpacity, Linking, Platform } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, Linking, Platform } from 'react-native';
 import { WebView } from 'react-native-webview';
-import { Layers, Map as MapIcon, Crosshair, Navigation } from 'lucide-react-native';
+import { Layers, Map as MapIcon, Crosshair, Navigation, WifiOff, Radio } from 'lucide-react-native';
 import { DeviceState, GeofenceZone } from '../lib/types';
+import { getThemePalette } from '../theme/tokens';
 
 interface FleetMapUnit {
     id: string;
@@ -31,35 +32,82 @@ const MapLibreHTML = `
     <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
     <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
     <style>
-        body { margin: 0; padding: 0; background: #020617; overflow: hidden; }
+        body { margin: 0; padding: 0; background: #060b16; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
         #map { position: absolute; top: 0; bottom: 0; width: 100%; height: 100%; }
-        
-        .marker {
-            font-size: 40px;
-            text-align: center;
-            line-height: 40px;
-            filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));
+
+        @keyframes pulseRing {
+            0% { transform: translate(-50%, -50%) scale(0.8); opacity: 0.85; }
+            100% { transform: translate(-50%, -50%) scale(2.5); opacity: 0; }
         }
 
-        @keyframes pulse {
-            0% { transform: scale(1); opacity: 0.8; }
-            100% { transform: scale(3.5); opacity: 0; }
+        .ff-marker-wrap {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            cursor: pointer;
+            background: transparent;
+            border: none;
+            padding: 0;
         }
-        .pulse {
+
+        .ff-pulse-ring {
             position: absolute;
+            top: 14px;
             left: 50%;
-            top: 50%;
-            width: 30px;
-            height: 30px;
-            margin-left: -15px;
-            margin-top: -15px;
-            background: rgba(59, 130, 246, 0.6);
+            width: 28px;
+            height: 28px;
             border-radius: 50%;
-            animation: pulse 1.5s infinite;
+            animation: pulseRing 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+            pointer-events: none;
         }
-        
-        /* Custom Compass Logic Position */
-        .maplibregl-ctrl-top-left { top: 10px; left: 10px; }
+
+        .ff-dot {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            border: 2.5px solid #ffffff;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+            position: relative;
+            z-index: 2;
+            transition: transform 0.2s ease;
+        }
+
+        .ff-marker-wrap.is-selected .ff-dot {
+            width: 26px;
+            height: 26px;
+            border-width: 3px;
+            box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.45), 0 4px 14px rgba(0, 0, 0, 0.65);
+        }
+
+        .ff-label {
+            margin-top: 4px;
+            padding: 2px 6px;
+            border-radius: 6px;
+            background: rgba(6, 11, 22, 0.86);
+            color: #f8fafc;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.4px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            white-space: nowrap;
+            z-index: 2;
+        }
+
+        .ff-marker-wrap.is-selected .ff-label {
+            background: #f97316;
+            color: #ffffff;
+            border-color: #ffffff;
+        }
+
+        .maplibregl-ctrl-top-left { top: 12px; left: 12px; }
+        .maplibregl-ctrl-group {
+            background: rgba(17, 26, 46, 0.85) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            border-radius: 12px !important;
+            overflow: hidden;
+        }
+        .maplibregl-ctrl-icon { filter: invert(1); }
     </style>
 </head>
 <body>
@@ -76,7 +124,7 @@ const MapLibreHTML = `
         let lastSelectedUnitId = null;
         let selectedUnit = null;
         let latestCoords = [80.658042, 16.508948];
-        
+
         const STYLES = {
             dark: 'https://tiles.openfreemap.org/styles/dark',
             light: 'https://tiles.openfreemap.org/styles/bright',
@@ -87,7 +135,7 @@ const MapLibreHTML = `
                     "id": "offline-background",
                     "type": "background",
                     "paint": {
-                        "background-color": "#0b1220"
+                        "background-color": "#09111f"
                     }
                 }]
             },
@@ -110,9 +158,9 @@ const MapLibreHTML = `
         };
 
         function add3DLayer() {
-            if (currentLayer === 'satellite') return;
+            if (currentLayer === 'satellite' || currentOffline) return;
             if (map.getLayer('3d-buildings')) return;
-            
+
             const layers = map.getStyle().layers;
             let labelLayerId;
             for (let i = 0; i < layers.length; i++) {
@@ -129,10 +177,10 @@ const MapLibreHTML = `
                 'type': 'fill-extrusion',
                 'minzoom': 14,
                 'paint': {
-                    'fill-extrusion-color': currentMode ? '#334155' : '#e2e8f0',
+                    'fill-extrusion-color': currentMode ? '#1e293b' : '#cbd5e1',
                     'fill-extrusion-height': ['get', 'render_height'],
                     'fill-extrusion-base': ['get', 'render_min_height'],
-                    'fill-extrusion-opacity': 0.8,
+                    'fill-extrusion-opacity': 0.82,
                     'fill-extrusion-vertical-gradient': true
                 }
             }, labelLayerId);
@@ -146,16 +194,46 @@ const MapLibreHTML = `
             return '#10b981';
         }
 
-        function createMarkerElement(unit) {
+        function shortUnitLabel(id) {
+            return id.replace('firefighter_', 'FF-').toUpperCase();
+        }
+
+        function applyMarkerState(el, unit, isSelected) {
+            const color = markerColor(unit.status);
+            const isCritical = unit.status === 'EMERGENCY' || unit.status === 'SOS';
+            el.className = 'ff-marker-wrap' + (isSelected ? ' is-selected' : '');
+
+            const dot = el.querySelector('.ff-dot');
+            if (dot) dot.style.background = color;
+
+            const pulse = el.querySelector('.ff-pulse-ring');
+            if (pulse) {
+                pulse.style.display = (isSelected || isCritical) ? 'block' : 'none';
+                pulse.style.background = isCritical ? 'rgba(239, 68, 68, 0.55)' : 'rgba(249, 115, 22, 0.45)';
+            }
+        }
+
+        function createMarkerElement(unit, isSelected) {
             const el = document.createElement('button');
-            el.style.width = '26px';
-            el.style.height = '26px';
-            el.style.borderRadius = '13px';
-            el.style.border = '2px solid #ffffff';
-            el.style.background = markerColor(unit.status);
-            el.style.cursor = 'pointer';
-            el.style.boxShadow = '0 2px 8px rgba(0,0,0,0.4)';
+            el.type = 'button';
             el.title = unit.id;
+
+            const pulse = document.createElement('span');
+            pulse.className = 'ff-pulse-ring';
+
+            const dot = document.createElement('span');
+            dot.className = 'ff-dot';
+
+            const label = document.createElement('span');
+            label.className = 'ff-label';
+            label.textContent = shortUnitLabel(unit.id);
+
+            el.appendChild(pulse);
+            el.appendChild(dot);
+            el.appendChild(label);
+
+            applyMarkerState(el, unit, isSelected);
+
             el.onclick = () => {
                 if (window.ReactNativeWebView) {
                     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'selectUnit', unitId: unit.id }));
@@ -192,7 +270,7 @@ const MapLibreHTML = `
                     'type': 'line',
                     'source': 'trail',
                     'layout': { 'line-join': 'round', 'line-cap': 'round' },
-                    'paint': { 'line-color': '#3b82f6', 'line-width': 6, 'line-opacity': 0.8 }
+                    'paint': { 'line-color': '#38bdf8', 'line-width': 5, 'line-opacity': 0.85 }
                 });
             }
 
@@ -238,10 +316,10 @@ const MapLibreHTML = `
                     'type': 'circle',
                     'source': 'breadcrumb-points',
                     'paint': {
-                        'circle-radius': 3,
+                        'circle-radius': 3.5,
                         'circle-color': '#fbbf24',
-                        'circle-stroke-color': '#1f2937',
-                        'circle-stroke-width': 1,
+                        'circle-stroke-color': '#0f172a',
+                        'circle-stroke-width': 1.2,
                         'circle-opacity': 0.95,
                     }
                 });
@@ -275,8 +353,8 @@ const MapLibreHTML = `
                     type: 'fill',
                     source: 'zones',
                     paint: {
-                        'fill-color': ['match', ['get', 'zoneType'], 'SAFE', '#22c55e', '#ef4444'],
-                        'fill-opacity': 0.18,
+                        'fill-color': ['match', ['get', 'zoneType'], 'SAFE', '#10b981', '#ef4444'],
+                        'fill-opacity': 0.16,
                     }
                 });
             }
@@ -287,26 +365,26 @@ const MapLibreHTML = `
                     type: 'line',
                     source: 'zones',
                     paint: {
-                        'line-color': ['match', ['get', 'zoneType'], 'SAFE', '#22c55e', '#ef4444'],
+                        'line-color': ['match', ['get', 'zoneType'], 'SAFE', '#10b981', '#ef4444'],
                         'line-width': 2,
-                        'line-opacity': 0.9,
+                        'line-opacity': 0.88,
                     }
                 });
             }
         }
 
-        function updateMarkers(units) {
+        function updateMarkers(units, selectedUnitId) {
             const nextIds = {};
             units.forEach(unit => {
                 nextIds[unit.id] = true;
+                const isSelected = unit.id === selectedUnitId;
                 if (!markers[unit.id]) {
-                    markers[unit.id] = new maplibregl.Marker({ element: createMarkerElement(unit) })
+                    markers[unit.id] = new maplibregl.Marker({ element: createMarkerElement(unit, isSelected), anchor: 'top' })
                         .setLngLat([unit.lng, unit.lat])
                         .addTo(map);
                 } else {
                     markers[unit.id].setLngLat([unit.lng, unit.lat]);
-                    const el = markers[unit.id].getElement();
-                    el.style.background = markerColor(unit.status);
+                    applyMarkerState(markers[unit.id].getElement(), unit, isSelected);
                 }
             });
 
@@ -404,14 +482,14 @@ const MapLibreHTML = `
                 currentOffline = !!data.offlineMode;
                 const first = data.units?.[0];
                 latestCoords = first ? [first.lng, first.lat] : [80.658042, 16.508948];
-                
+
                 let initialStyle = currentOffline
                     ? STYLES.offline
                     : (currentLayer === 'satellite' ? STYLES.satellite : (data.isDarkMode ? STYLES.dark : STYLES.light));
-                
+
                 map = new maplibregl.Map({
                     container: 'map',
-                    style: initialStyle, 
+                    style: initialStyle,
                     center: latestCoords,
                     zoom: 17,
                     pitch: 60,
@@ -424,7 +502,6 @@ const MapLibreHTML = `
                     pitchWithRotate: true
                 });
 
-                // Add Compass Navigation Control
                 map.addControl(new maplibregl.NavigationControl({
                     showCompass: true,
                     showZoom: false,
@@ -434,7 +511,7 @@ const MapLibreHTML = `
                 map.on('style.load', () => {
                     if (currentLayer === 'vector') add3DLayer();
                     setupOverlay();
-                    updateMarkers(data.units || []);
+                    updateMarkers(data.units || [], data.selectedUnitId);
                     updateTrail(data.units || [], data.selectedUnitId);
                     updateReplayPath(data.replayPath || []);
                     updateBreadcrumbPath(data.breadcrumbPath || []);
@@ -492,7 +569,7 @@ const MapLibreHTML = `
                 }
             }
 
-            updateMarkers(data.units || []);
+            updateMarkers(data.units || [], data.selectedUnitId);
             updateTrail(data.units || [], data.selectedUnitId);
             updateReplayPath(data.replayPath || []);
             updateBreadcrumbPath(data.breadcrumbPath || []);
@@ -512,21 +589,35 @@ const MapLibreHTML = `
             }
         };
 
-        document.addEventListener('message', e => {
+        function handleIncomingMessage(e) {
             try {
                 const data = JSON.parse(e.data);
                 if (data.type === 'update') window.updateData(data);
                 if (data.type === 'focus') window.focusTarget();
             } catch(err) {}
-        });
+        }
+
+        document.addEventListener('message', handleIncomingMessage);
+        window.addEventListener('message', handleIncomingMessage);
     </script>
 </body>
 </html>
 `;
 
-export default function MapWrapper({ units, selectedUnitId, zones, replayPath, breadcrumbPath, offlineMode, isDarkMode, onSelectUnit }: MapProps) {
+export default function MapWrapper({
+    units,
+    selectedUnitId,
+    zones,
+    replayPath,
+    breadcrumbPath,
+    offlineMode,
+    isDarkMode,
+    onSelectUnit,
+}: MapProps) {
     const webViewRef = useRef<WebView>(null);
     const [layerType, setLayerType] = useState<'vector' | 'satellite'>('vector');
+    const palette = useMemo(() => getThemePalette(isDarkMode), [isDarkMode]);
+
     const selectedUnit = useMemo(
         () => units.find(unit => unit.id === selectedUnitId) || units[0] || null,
         [units, selectedUnitId]
@@ -554,15 +645,19 @@ export default function MapWrapper({ units, selectedUnitId, zones, replayPath, b
         if (url) Linking.openURL(url);
     };
 
+    const overlayBg = isDarkMode ? 'rgba(6, 11, 22, 0.82)' : 'rgba(255, 255, 255, 0.9)';
+    const overlayBorder = isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.1)';
+    const iconColor = isDarkMode ? '#f8fafc' : '#0f172a';
+
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, { backgroundColor: palette.bgElevated }]}>
             <WebView
                 ref={webViewRef}
                 originWhitelist={['*']}
                 source={{ html: MapLibreHTML }}
                 style={styles.map}
                 bounces={false}
-                scrollEnabled={false} 
+                scrollEnabled={false}
                 onMessage={(event) => {
                     try {
                         const payload = JSON.parse(event.nativeEvent.data);
@@ -578,35 +673,93 @@ export default function MapWrapper({ units, selectedUnitId, zones, replayPath, b
                     webViewRef.current?.postMessage(JSON.stringify(data));
                 }}
             />
+
+            {/* Floating Tactical Action Buttons */}
             <View style={styles.buttonContainer}>
-                <TouchableOpacity 
-                    style={[styles.actionButton, { backgroundColor: '#4f46e5' }]} 
+                <TouchableOpacity
+                    style={[styles.actionButton, { backgroundColor: palette.accent, borderColor: 'rgba(255,255,255,0.25)' }]}
                     onPress={handleOpenDirections}
+                    accessibilityLabel="Navigate to selected firefighter"
                 >
-                    <Navigation size={20} color="#fff" />
+                    <Navigation size={18} color="#fff" strokeWidth={2.3} />
                 </TouchableOpacity>
 
-                <TouchableOpacity 
-                    style={[styles.actionButton, { backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.9)' }]} 
+                <TouchableOpacity
+                    style={[styles.actionButton, { backgroundColor: overlayBg, borderColor: overlayBorder }]}
                     onPress={handleFocus}
+                    accessibilityLabel="Center map on selected firefighter"
                 >
-                    <Crosshair size={20} color={isDarkMode ? '#fff' : '#1e293b'} />
+                    <Crosshair size={18} color={iconColor} strokeWidth={2.2} />
                 </TouchableOpacity>
 
-                <TouchableOpacity 
-                    style={[styles.actionButton, { backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.9)' }]} 
+                <TouchableOpacity
+                    style={[
+                        styles.actionButton,
+                        {
+                            backgroundColor: layerType === 'satellite' ? palette.brand : overlayBg,
+                            borderColor: layerType === 'satellite' ? palette.brand : overlayBorder,
+                        },
+                    ]}
                     onPress={() => setLayerType(layerType === 'vector' ? 'satellite' : 'vector')}
+                    accessibilityLabel="Toggle satellite imagery"
                 >
-                    {layerType === 'vector' ? <MapIcon size={20} color={isDarkMode ? '#fff' : '#1e293b'} /> : <Layers size={20} color={isDarkMode ? '#fff' : '#1e293b'} />}
+                    {layerType === 'vector'
+                        ? <MapIcon size={18} color={iconColor} strokeWidth={2.2} />
+                        : <Layers size={18} color="#fff" strokeWidth={2.2} />}
                 </TouchableOpacity>
+            </View>
+
+            {/* Bottom-left Floating Coordinates & Layer HUD */}
+            <View style={[styles.hudPill, { backgroundColor: overlayBg, borderColor: overlayBorder }]}>
+                <View style={styles.hudRow}>
+                    {offlineMode
+                        ? <WifiOff size={12} color={palette.warning} />
+                        : <Radio size={12} color={palette.success} />}
+                    <Text style={[styles.hudTitle, { color: palette.text }]}>
+                        {selectedUnit ? selectedUnit.id.replace('firefighter_', 'UNIT ') : 'NO TARGET'}
+                    </Text>
+                    <View style={[styles.hudBadge, { backgroundColor: offlineMode ? palette.warningSoft : palette.brandSoft }]}>
+                        <Text style={[styles.hudBadgeText, { color: offlineMode ? palette.warning : palette.brand }]}>
+                            {offlineMode ? 'OFFLINE' : (layerType === 'satellite' ? 'SAT' : '3D')}
+                        </Text>
+                    </View>
+                </View>
+                {selectedUnit && (
+                    <Text style={[styles.hudCoords, { color: palette.subtext }]}>
+                        {selectedUnit.lat.toFixed(5)}, {selectedUnit.lng.toFixed(5)}
+                    </Text>
+                )}
+            </View>
+
+            {/* Bottom-right Legend Pill */}
+            <View style={[styles.legendPill, { backgroundColor: overlayBg, borderColor: overlayBorder }]}>
+                <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: '#10b981' }]} />
+                    <Text style={[styles.legendText, { color: palette.subtext }]}>Safe</Text>
+                </View>
+                <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: '#ef4444' }]} />
+                    <Text style={[styles.legendText, { color: palette.subtext }]}>Danger</Text>
+                </View>
+                <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: '#f59e0b' }]} />
+                    <Text style={[styles.legendText, { color: palette.subtext }]}>Path</Text>
+                </View>
             </View>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#f1f5f9', overflow: 'hidden', borderRadius: 24 },
-    map: { flex: 1, opacity: 0.99 },
+    container: {
+        flex: 1,
+        overflow: 'hidden',
+        borderRadius: 20,
+    },
+    map: {
+        flex: 1,
+        opacity: 0.99,
+    },
     buttonContainer: {
         position: 'absolute',
         top: 12,
@@ -614,14 +767,82 @@ const styles = StyleSheet.create({
         gap: 8,
     },
     actionButton: {
-        padding: 10,
-        borderRadius: 14,
+        width: 40,
+        height: 40,
+        borderRadius: 12,
         borderWidth: 1,
-        borderColor: 'rgba(0,0,0,0.1)',
-        elevation: 8,
+        justifyContent: 'center',
+        alignItems: 'center',
+        elevation: 6,
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 4.65,
-    }
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.28,
+        shadowRadius: 5,
+    },
+    hudPill: {
+        position: 'absolute',
+        bottom: 12,
+        left: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 12,
+        borderWidth: 1,
+        elevation: 4,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.25,
+        shadowRadius: 4,
+    },
+    hudRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    hudTitle: {
+        fontSize: 11,
+        fontWeight: '800',
+        letterSpacing: 0.6,
+    },
+    hudBadge: {
+        paddingHorizontal: 5,
+        paddingVertical: 1,
+        borderRadius: 5,
+    },
+    hudBadgeText: {
+        fontSize: 9,
+        fontWeight: '800',
+        letterSpacing: 0.4,
+    },
+    hudCoords: {
+        fontSize: 10,
+        fontWeight: '600',
+        marginTop: 2,
+        fontVariant: ['tabular-nums'],
+    },
+    legendPill: {
+        position: 'absolute',
+        bottom: 12,
+        right: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 12,
+        borderWidth: 1,
+    },
+    legendItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    legendDot: {
+        width: 7,
+        height: 7,
+        borderRadius: 4,
+    },
+    legendText: {
+        fontSize: 10,
+        fontWeight: '700',
+    },
 });

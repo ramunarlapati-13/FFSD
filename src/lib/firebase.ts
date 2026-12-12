@@ -9,6 +9,7 @@ import { getDatabase } from 'firebase/database';
 // EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=...
 // EXPO_PUBLIC_FIREBASE_APP_ID=...
 // EXPO_PUBLIC_FIREBASE_DATABASE_URL=...
+// EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID=... (optional)
 const firebaseConfig = {
     apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
     authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
@@ -17,11 +18,30 @@ const firebaseConfig = {
     messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
     appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
     databaseURL: process.env.EXPO_PUBLIC_FIREBASE_DATABASE_URL,
+    ...(process.env.EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID
+        ? { measurementId: process.env.EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID }
+        : {}),
 };
 
-// Security check: Never hardcode keys. Throw an error if environment is not set up correctly.
-if (!firebaseConfig.apiKey) {
-    throw new Error('MISSING_FIREBASE_API_KEY: Please ensure you have EXPO_PUBLIC_FIREBASE_API_KEY in your .env file.');
+// Security check: Never hardcode keys or bundle admin database secrets in client code.
+const requiredKeys: Array<[keyof typeof firebaseConfig, string]> = [
+    ['apiKey', 'EXPO_PUBLIC_FIREBASE_API_KEY'],
+    ['authDomain', 'EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN'],
+    ['projectId', 'EXPO_PUBLIC_FIREBASE_PROJECT_ID'],
+    ['storageBucket', 'EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET'],
+    ['messagingSenderId', 'EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID'],
+    ['appId', 'EXPO_PUBLIC_FIREBASE_APP_ID'],
+    ['databaseURL', 'EXPO_PUBLIC_FIREBASE_DATABASE_URL'],
+];
+
+const missingEnv = requiredKeys
+    .filter(([configKey]) => !firebaseConfig[configKey])
+    .map(([, envName]) => envName);
+
+if (missingEnv.length > 0) {
+    throw new Error(
+        `MISSING_FIREBASE_CONFIG: Missing ${missingEnv.join(', ')} in your .env file.`
+    );
 }
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
